@@ -106,7 +106,7 @@ class InterventionController extends Controller
         $day = $intervention->date_planifiee ? Carbon::parse($intervention->date_planifiee)->format('Y-m-d') : now()->format('Y-m-d');
 
         $update = [
-            'travaux' => $validated['rapport'] ?? $intervention->travaux,
+            'travaux' => isset($validated['rapport']) ? $this->richText($validated['rapport']) : $intervention->travaux,
             'cancelled' => $validated['statut'] === 'annule',
         ];
 
@@ -152,5 +152,25 @@ class InterventionController extends Controller
                 'signed' => (bool) ($intervention->signature_path || $intervention->signature_refusal),
             ],
         ]);
+    }
+
+    /**
+     * « Travaux effectués » saisis en texte riche sur la PWA (affiché tel quel dans le panel) :
+     * balises de mise en forme du RichEditor uniquement, sans attribut. Texte brut (ancienne
+     * version de l'app) → paragraphes.
+     */
+    private function richText(string $html): ?string
+    {
+        if (! preg_match('/<[a-z][\s\S]*>/i', $html)) {
+            $html = collect(preg_split('/\R{2,}/', trim($html)))
+                ->map(fn ($block) => '<p>' . nl2br(e($block), false) . '</p>')
+                ->implode('');
+        }
+
+        $html = preg_replace('/<(script|style)\b[^>]*>.*?<\/\1>/is', '', $html);
+        $html = strip_tags($html, '<p><div><br><strong><b><em><i><u><s><del><ul><ol><li><h1><h2><h3><blockquote>');
+        $html = preg_replace('/<(\/?)([a-z0-9]+)\b[^>]*>/i', '<$1$2>', $html);
+
+        return trim(strip_tags($html)) === '' ? null : $html;
     }
 }

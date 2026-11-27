@@ -3,6 +3,7 @@
 namespace App\Filament\Pages;
 
 use App\Enum\RentalUsage;
+use App\Http\Controllers\OdooController;
 use App\Services\RentalReportService;
 use Filament\Actions\Action;
 use Filament\Forms\Components\CheckboxList;
@@ -14,6 +15,7 @@ use Filament\Forms\Form;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Livewire\Attributes\Computed;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Row;
@@ -59,7 +61,7 @@ class RentalReportPage extends Page implements HasForms
                 ['status', 'Statut', 'text'],
                 ['hours', 'Compteur h', 'int'],
                 ['days_location', 'Jours location', 'int'],
-                ['days_pret', 'Jours prêt', 'int', 'Jours pendant lesquels le GE est prêté : GE de remplacement posé chez un client par une intervention « Remplacement » (jusqu\'au retour du GE d\'origine, au retrait ou à la fin de la location), + commandes au client « PRÊT GE ». Pendant ce temps le GE remplacé compte en maintenance.'],
+                ['days_pret', 'Jours prêt', 'int', 'Jours pendant lesquels le GE est prêté : GE de remplacement posé chez un client par une intervention « Remplacement » sur un devis ou un contrat (jusqu\'au retour du GE d\'origine, au retrait, à la fin de la location ou du contrat), + commandes au client « PRÊT GE », + GE au statut « En prêt » sans remplacement (depuis la date de ce statut). Pendant ce temps le GE remplacé compte en maintenance.'],
                 ['days_maintenance', 'Jours maintenance', 'int', 'Jours d\'immobilisation pour maintenance ou réparation : commandes au client « MAINTENANCE GE » + jours d\'intervention + consommations internes (1 jour à la date de la commande), hors jours de location / prêt.'],
                 ['days_dotation', 'Jours dotation', 'int'],
                 ['occupation', 'Taux d\'occupation %', 'pct', 'Taux d\'occupation (%) = (Jours loués + jours prêtés) ÷ Jours calendaires × 100'],
@@ -150,6 +152,38 @@ class RentalReportPage extends Page implements HasForms
     protected function getHeaderActions(): array
     {
         return [
+            // Synchro manuelle des locations Odoo (sinon toutes les 6 h) + conso interne, qui alimentent le rapport
+            Action::make('sync')
+                ->label('Synchroniser Odoo')
+                ->icon('heroicon-o-arrow-path')
+                ->color('gray')
+                ->requiresConfirmation()
+                ->modalHeading('Synchroniser les locations Odoo')
+                ->modalDescription('Importe les lignes de location (dates prévues, départs et retours) et les consommations internes depuis Odoo. Cela peut prendre une à deux minutes.')
+                ->modalSubmitActionLabel('Synchroniser')
+                ->action(function () {
+                    set_time_limit(600);
+                    try {
+                        $periods      = OdooController::syncronizeRentalPeriods();
+                        $consumptions = OdooController::syncronizeInternalConsumptions();
+                    } catch (\Throwable $e) {
+                        Log::warning('Synchronisation des locations échouée (' . auth()->user()->name . ') : ' . $e->getMessage());
+                        Notification::make()
+                            ->title('La synchronisation a échoué')
+                            ->body('Odoo est peut-être injoignable. Réessayez dans quelques minutes.')
+                            ->danger()
+                            ->send();
+
+                        return;
+                    }
+
+                    unset($this->report); // rapport affiché recalculé avec les nouvelles données
+                    Notification::make()
+                        ->title('Locations synchronisées')
+                        ->body("{$periods} ligne(s) de location, {$consumptions['orders']} conso(s) interne(s) ({$consumptions['matched']} rattachée(s) à un GE).")
+                        ->success()
+                        ->send();
+                }),
             Action::make('export')
                 ->label('Exporter (.xlsx)')
                 ->icon('heroicon-o-arrow-down-tray')

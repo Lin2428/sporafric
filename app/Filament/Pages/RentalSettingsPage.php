@@ -12,6 +12,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Concerns\InteractsWithForms;
 use Filament\Forms\Contracts\HasForms;
 use Filament\Forms\Form;
+use Filament\Forms\Get;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 
@@ -34,25 +35,36 @@ class RentalSettingsPage extends Page implements HasForms
 
     public function mount(): void
     {
-        $customers = (array) AppSetting::get(RentalReportService::SETTING_CUSTOMERS, []);
-        $detected  = array_flip(array_map(fn ($u) => $u->value, RentalReportService::usageCustomers()));
+        $customers = RentalReportService::customersByUsage();
 
         $this->form->fill([
             'coefficient' => RentalReportService::coefficient(),
-            'customer_P'  => $customers['P'] ?? $detected['P'] ?? null,
-            'customer_M'  => $customers['M'] ?? $detected['M'] ?? null,
-            'customer_D'  => $customers['D'] ?? $detected['D'] ?? null,
+            'customer_P'  => array_map('strval', $customers['P']),
+            'customer_M'  => array_map('strval', $customers['M']),
+            'customer_D'  => array_map('strval', $customers['D']),
         ]);
     }
 
     public function form(Form $form): Form
     {
+        // Plusieurs clients par usage ; un même client ne peut être que dans un seul usage
         $customerSelect = fn (string $name, string $label, string $help) => Select::make($name)
             ->label($label)
             ->helperText($help)
+            ->multiple()
             ->searchable()
             ->getSearchResultsUsing(fn (string $search) => Customer::query()->where('name', 'like', "%{$search}%")->limit(30)->pluck('name', 'id'))
-            ->getOptionLabelUsing(fn ($value) => Customer::query()->find($value)?->name);
+            ->getOptionLabelsUsing(fn (array $values) => Customer::query()->whereIn('id', $values)->pluck('name', 'id')->all())
+            ->rule(fn (Get $get) => function (string $attribute, $value, \Closure $fail) use ($get, $name) {
+                $others = collect(['customer_P', 'customer_M', 'customer_D'])
+                    ->reject(fn ($field) => $field === $name)
+                    ->flatMap(fn ($field) => (array) $get($field))
+                    ->map(fn ($id) => (string) $id);
+                $both = collect((array) $value)->map(fn ($id) => (string) $id)->intersect($others);
+                if ($both->isNotEmpty()) {
+                    $fail('Client déjà choisi dans un autre usage : ' . Customer::query()->whereIn('id', $both)->pluck('name')->implode(', ') . '.');
+                }
+            });
 
         return $form
             ->statePath('data')
@@ -69,7 +81,7 @@ class RentalSettingsPage extends Page implements HasForms
                     ]),
 
                 Section::make('Clients dédiés (créés dans Odoo)')
-                    ->description('Les commandes de location passées à ces clients sont classées Prêt / Maintenance / Dotation dans le planning ; toutes les autres sont des locations.')
+                    ->description('Les commandes de location passées à ces clients sont classées Prêt / Maintenance / Dotation dans le planning ; toutes les autres sont des locations. Plusieurs clients possibles par usage.')
                     ->columns(3)
                     ->schema([
                         $customerSelect('customer_P', 'Prêt (P)', 'Ex. « PRÊT GE »'),
@@ -93,11 +105,12 @@ class RentalSettingsPage extends Page implements HasForms
         $data = $this->form->getState();
 
         AppSetting::put(RentalReportService::SETTING_COEFFICIENT, (float) $data['coefficient']);
-        AppSetting::put(RentalReportService::SETTING_CUSTOMERS, array_filter([
-            'P' => $data['customer_P'] ?? null,
-            'M' => $data['customer_M'] ?? null,
-            'D' => $data['customer_D'] ?? null,
-        ]));
+        // Liste vide enregistrée telle quelle : l'usage n'a alors aucun client dédié
+        AppSetting::put(RentalReportService::SETTING_CUSTOMERS, [
+            'P' => array_map('intval', $data['customer_P'] ?? []),
+            'M' => array_map('intval', $data['customer_M'] ?? []),
+            'D' => array_map('intval', $data['customer_D'] ?? []),
+        ]);
 
         Notification::make()->title('Paramètres enregistrés')->success()->send();
     }

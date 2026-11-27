@@ -61,26 +61,72 @@ class RentalPeriod extends Model
         return $query->whereIn('order_state', self::CONFIRMED_STATES);
     }
 
+    /**
+     * Départ et retour validés à moins d'une heure d'écart : validation administrative faite après
+     * coup dans Odoo (le GE n'est pas parti ce jour-là) → dates réelles ignorées, on garde les prévues.
+     */
+    public function hasAdministrativeMoves(): bool
+    {
+        return $this->picked_up_at && $this->returned_at
+            && $this->picked_up_at->diffInMinutes($this->returned_at) < 60;
+    }
+
+    /** Aucune date réelle crédible : la période repose sur les dates prévues de la commande. */
+    public function usesPlannedDates(): bool
+    {
+        return $this->hasAdministrativeMoves() || ($this->picked_up_at === null && $this->returned_at === null);
+    }
+
     /** Début effectif : départ réel, sinon début prévu. */
     public function effectiveStart(): ?Carbon
     {
+        if ($this->hasAdministrativeMoves()) {
+            return $this->planned_start;
+        }
+
         return $this->picked_up_at ?? $this->planned_start;
     }
 
     /**
-     * Fin effective : retour réel ; GE parti mais pas revenu → aujourd'hui (en cours) ;
-     * sinon retour prévu.
+     * Fin effective : retour réel ; GE parti mais pas revenu → retour prévu, au plus tôt aujourd'hui
+     * (en cours) ; sinon retour prévu.
      */
     public function effectiveEnd(): ?Carbon
     {
+        if ($this->hasAdministrativeMoves()) {
+            return $this->planned_return;
+        }
         if ($this->returned_at) {
             return $this->returned_at;
         }
         if ($this->isOngoing()) {
-            return now()->max($this->effectiveStart() ?? now());
+            return now()->max($this->planned_return ?? now())->max($this->effectiveStart() ?? now());
         }
 
         return $this->planned_return;
+    }
+
+    /**
+     * Jours occupés (Y-m-d), de effectiveStart (inclus) à effectiveEnd (exclu) ; une période d'un seul
+     * jour compte 1 jour. Commande confirmée sans dates réelles crédibles → dates prévues.
+     *
+     * @return string[]
+     */
+    public function days(): array
+    {
+        $start = $this->effectiveStart()?->copy()->startOfDay();
+        $end   = $this->effectiveEnd()?->copy()->startOfDay();
+        if (! $start || ! $end || $end->lt($start)) {
+            return [];
+        }
+
+        $last = $end->gt($start) ? $end->copy()->subDay() : $start;
+        $days = [];
+        for ($d = $start->copy(); $d->lte($last); $d->addDay()) {
+            $days[] = $d->toDateString();
+        }
+
+        return $days;
     }
 
     /**

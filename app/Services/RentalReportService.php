@@ -36,7 +36,7 @@ use Illuminate\Support\Facades\DB;
 class RentalReportService
 {
     public const SETTING_COEFFICIENT = 'rental.coefficient';
-    public const SETTING_CUSTOMERS   = 'rental.customers'; // ['P' => id, 'M' => id, 'D' => id]
+    public const SETTING_CUSTOMERS   = 'rental.customers'; // ['P' => [ids], 'M' => [ids], 'D' => [ids]]
 
     /** Au-delà, le planning passe en colonnes hebdomadaires. */
     public const MAX_DAY_COLUMNS = 400;
@@ -53,15 +53,33 @@ class RentalReportService
         return (float) AppSetting::get(self::SETTING_COEFFICIENT, 1.5);
     }
 
-    /** @return array<int, RentalUsage> customer_id => usage (hors location) */
-    public static function usageCustomers(): array
+    /**
+     * Clients dédiés par usage : ['P' => [ids], 'M' => [ids], 'D' => [ids]]. Plusieurs clients par
+     * usage ; ancien format (un id par usage) accepté. Usage non paramétré → client au nom par défaut.
+     *
+     * @return array<string, int[]>
+     */
+    public static function customersByUsage(): array
     {
         $configured = (array) AppSetting::get(self::SETTING_CUSTOMERS, []);
         $out = [];
         foreach (self::DEFAULT_CUSTOMER_NAMES as $code => $name) {
-            $id = $configured[$code] ?? Customer::query()->where('name', $name)->value('id');
-            if ($id) {
-                $out[(int) $id] = RentalUsage::from($code);
+            $ids = array_key_exists($code, $configured)
+                ? (array) $configured[$code]
+                : array_filter([Customer::query()->where('name', $name)->value('id')]);
+            $out[$code] = array_values(array_unique(array_map('intval', array_filter($ids))));
+        }
+
+        return $out;
+    }
+
+    /** @return array<int, RentalUsage> customer_id => usage (hors location) */
+    public static function usageCustomers(): array
+    {
+        $out = [];
+        foreach (static::customersByUsage() as $code => $ids) {
+            foreach ($ids as $id) {
+                $out[$id] = RentalUsage::from($code);
             }
         }
 
@@ -355,15 +373,10 @@ class RentalReportService
         };
 
         foreach ($periods as $period) {
-            $start = $period->effectiveStart()?->copy()->startOfDay();
-            $end   = $period->effectiveEnd()?->copy()->startOfDay();
-            if (! $start || ! $end || $end < $start) {
-                continue;
-            }
-            // Retour exclu, sauf période d'un seul jour
-            $last = $end->gt($start) ? $end->copy()->subDay() : $start;
-            foreach ($this->clip($start, $last, $from, $to) as $day) {
-                $mark($day, $this->usageOf($period, $usageCustomers), $period->order_number);
+            // Dates réelles crédibles, sinon dates prévues (RentalPeriod::days)
+            $ref = $period->order_number . ($period->usesPlannedDates() ? ' (dates prévues)' : '');
+            foreach ($this->inRange($period->days(), $from, $to) as $day) {
+                $mark($day, $this->usageOf($period, $usageCustomers), $ref);
             }
         }
 
@@ -454,26 +467,28 @@ class RentalReportService
 
     private function overlaps(RentalPeriod $period, Carbon $from, Carbon $to): bool
     {
-        $start = $period->effectiveStart();
-        $end   = $period->effectiveEnd();
+        return $this->inRange($period->days(), $from, $to) !== [];
+    }
 
-        return $start && $end && $start->copy()->startOfDay() <= $to && $end->copy()->startOfDay() >= $from;
+    /** @param string[] $days  @return string[] jours compris dans [from, to] */
+    private function inRange(array $days, Carbon $from, Carbon $to): array
+    {
+        $a = $from->toDateString();
+        $b = $to->toDateString();
+
+        return array_values(array_filter($days, fn ($d) => $d >= $a && $d <= $b));
     }
 
     /** CA HT des locations au prorata des jours compris dans la période. */
     private function revenueInRange(Collection $periods, Carbon $from, Carbon $to): float
     {
         return (float) $periods->sum(function (RentalPeriod $period) use ($from, $to) {
-            $start = $period->effectiveStart()?->copy()->startOfDay();
-            $end   = $period->effectiveEnd()?->copy()->startOfDay();
-            if (! $start || ! $end) {
+            $days = $period->days();
+            if ($days === []) {
                 return 0;
             }
-            $total = max(1, $start->diffInDays($end));
-            $last  = $end->gt($start) ? $end->copy()->subDay() : $start;
-            $in    = count($this->clip($start, $last, $from, $to));
 
-            return $period->amount_untaxed * $in / $total;
+            return $period->amount_untaxed * count($this->inRange($days, $from, $to)) / count($days);
         });
     }
 
