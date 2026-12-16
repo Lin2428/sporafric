@@ -51,17 +51,7 @@ class RevisionResource extends Resource
 
     public static function form(Form $form): Form
     {
-        $onUpdate = function (Set $set, Get $get) {
-            $pieces = $get('../../pieces');
-
-            if ($pieces) {
-                foreach ($pieces as $piece) {
-                    $price = Piece::find($piece['piece_id'])?->pr;
-
-                    $set('price', $price ?? 0);
-                }
-            }
-        };
+        $onUpdate = WidgetUtils::piecePriceUpdater('pr');
 
         return $form
             ->schema([
@@ -229,7 +219,9 @@ class RevisionResource extends Resource
                         Header::make('qty')
                             ->label('Quantité'),
                         Header::make('price')
-                            ->label('Prix'),
+                            ->label('Prix unitaire'),
+                        Header::make('total')
+                            ->label('Total'),
                     ])
                     ->formatStateUsing(function ($record) {
                         if (empty($record->pieces)) return [];
@@ -252,6 +244,7 @@ class RevisionResource extends Resource
                             ->numeric()
                             ->minValue(1)
                             ->default(1)
+                            ->live(debounce: 400)
                             ->required(),
                         TextInput::make('price')
                             ->label('Prix unitaire')
@@ -259,8 +252,9 @@ class RevisionResource extends Resource
                             ->minValue(0)
                             ->reactive()
                             ->required(),
+                        WidgetUtils::pieceLineTotal(),
                     ])->columnSpanFull()
-                    ->columns(3)
+                    ->columns(4)
                 // ])->columnSpanFull(),
 
             ])->columns(3);

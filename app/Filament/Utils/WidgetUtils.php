@@ -8,8 +8,12 @@ use App\Models\CustomerAdress;
 use App\Models\Devis;
 use App\Models\Generator;
 use App\Models\Piece;
+use App\Utils\NumberUtils;
 use Closure;
+use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Get;
+use Filament\Forms\Set;
 use Illuminate\Database\Eloquent\Builder;
 
 class WidgetUtils
@@ -294,6 +298,29 @@ class WidgetUtils
             $select = $select->afterStateUpdated($onUpdate)->reactive();
         }
         return $select;
+    }
+
+    /**
+     * Prix unitaire pré-rempli depuis la pièce choisie dans la ligne (`pv` vente / `pr` revient).
+     * Ne touche pas au prix si la pièce est vidée.
+     */
+    public static function piecePriceUpdater(string $priceColumn): Closure
+    {
+        return function (Set $set, $state) use ($priceColumn) {
+            if ($state) {
+                $set('price', (int) round((float) (Piece::find($state)?->{$priceColumn} ?? 0)));
+            }
+        };
+    }
+
+    /** Montant de la ligne de pièce (quantité × prix unitaire), recalculé à la saisie. */
+    public static function pieceLineTotal(): Placeholder
+    {
+        $number = fn ($value) => (float) preg_replace('/[^\d.]/', '', str_replace(',', '.', (string) $value));
+
+        return Placeholder::make('total')
+            ->hiddenLabel()
+            ->content(fn (Get $get) => NumberUtils::format($number($get('qty')) * $number($get('price'))) . ' FCFA');
     }
 
     public static function getGeneratorSelect(Generator $model): string
