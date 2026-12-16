@@ -18,6 +18,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/home', [HomeController::class, 'index']);
         Route::get('/generators', [GeneratorController::class, 'index']);
         Route::get('/interventions', [InterventionController::class, 'index']);
+        Route::post('/interventions', [InterventionController::class, 'store']);
         Route::post('/interventions/{id}/complete', [InterventionController::class, 'complete']);
         Route::post('/technical-visits', [TechnicalVisitController::class, 'store']);
         Route::post('/photos', [PhotoController::class, 'store']);

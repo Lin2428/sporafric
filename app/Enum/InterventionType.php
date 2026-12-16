@@ -11,6 +11,7 @@ enum InterventionType: string
     case RETRAIT = '4';
     case VIDANGE = '5';
     case REMPLACEMENT = '6';
+    case ASTREINTE = '7'; // créée par le technicien depuis la tablette (appel hors planning)
 
     public function label(): string
     {
@@ -22,6 +23,7 @@ enum InterventionType: string
             self::RETRAIT => 'Retrait',
             self::VIDANGE => 'Vidange',
             self::REMPLACEMENT => 'Remplacement',
+            self::ASTREINTE => 'Astreinte',
         };
     }
 
@@ -36,6 +38,7 @@ enum InterventionType: string
             self::RETRAIT         => '#f97316', // orange
             self::VIDANGE         => '#eab308', // jaune
             self::REMPLACEMENT    => '#8b5cf6', // violet
+            self::ASTREINTE       => '#ec4899', // rose
         };
     }
 }
